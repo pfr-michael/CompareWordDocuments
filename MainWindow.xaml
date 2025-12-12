@@ -1,0 +1,93 @@
+﻿<Window x:Class="CompareWordDocuments.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:CompareWordDocuments"
+        mc:Ignorable="d"
+        Title="Compare Word Documents" Height="450" Width="900">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Margin" Value="6,0,6,0" />
+            <Setter Property="Padding" Value="6,2" />
+        </Style>
+    </Window.Resources>
+    <DockPanel LastChildFill="True" Margin="8">
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="20" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+
+            <!-- Left path -->
+            <TextBox Grid.Column="0" Text="{Binding LeftPath, Mode=OneWay}" IsReadOnly="True" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Command="{Binding BrowseLeftCommand}" VerticalAlignment="Center">Browse...</Button>
+
+
+            <!-- spacer -->
+
+
+            <!-- Right path -->
+            <TextBox Grid.Column="3" Text="{Binding RightPath, Mode=OneWay}" IsReadOnly="True" VerticalAlignment="Center" />
+            <Button Grid.Column="4" Command="{Binding BrowseRightCommand}" VerticalAlignment="Center">Browse...</Button>
+        </Grid>
+
+
+        <!-- ListView with columns -->
+        <ListView ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}" MouseDoubleClick="ListView_MouseDoubleClick">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Width="28">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <Image Width="16" Height="16">
+                                    <Image.Style>
+                                        <Style TargetType="Image">
+                                            <Setter Property="Source" Value="/Images/WordDoc.png" />
+                                            <Style.Triggers>
+                                                <!-- Show folder icon if LeftIsDirectory == true -->
+                                                <DataTrigger Binding="{Binding LeftIsDirectory}" Value="True">
+                                                    <Setter Property="Source" Value="/Images/FolderClosed.png" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Image.Style>
+                                </Image>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+
+                    <GridViewColumn Header="Left" Width="300" DisplayMemberBinding="{Binding LeftDisplayName}" />
+
+
+                    <GridViewColumn Width="28">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <Image Width="16" Height="16">
+                                    <Image.Style>
+                                        <Style TargetType="Image">
+                                            <Setter Property="Source" Value="/Images/WordDoc.png" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RightIsDirectory}" Value="True">
+                                                    <Setter Property="Source" Value="/Images/FolderClosed.png" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Image.Style>
+                                </Image>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+
+                    <GridViewColumn Header="Right" Width="300" DisplayMemberBinding="{Binding RightDisplayName}" />
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>
