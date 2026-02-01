@@ -1,19 +1,13 @@
 ﻿using CompareWordDocuments.Helpers;
 using CompareWordDocuments.Models;
 using Microsoft.Win32;
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Media;
-using System.Xml.Linq;
+using System.Windows.Data;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace CompareWordDocuments
@@ -22,8 +16,26 @@ namespace CompareWordDocuments
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
+        // Event requested by the ViewModel to ask the View to focus the ListView.
+        public event Action? ListViewFocusRequested;
+
         // Collection bound to the ListView in the view.
         public ObservableCollection<FileItem> Items { get; } = [];
+
+        private ICollectionView? _itemsView;
+        public ICollectionView? ItemsView
+        {
+            get => _itemsView;
+            private set
+            {
+                _itemsView = value;
+                OnPropertyChanged();
+            }
+        }
+
+        private readonly List<PrevFileList> _prevEntries = [];
+
+        #region Properties
 
         private FileItem? _selectedItem;
         public FileItem? SelectedItem
@@ -36,33 +48,70 @@ namespace CompareWordDocuments
             }
         }
 
-        private string? _leftPath;
+        private string? _prevPath;
         /// <summary>
-        /// Left (old) path shown in the UI.
+        /// Previous (old) path shown in the UI.
         /// Setting this triggers a refresh of the listing.
         /// </summary>
-        public string? LeftPath
+        public string? PrevPath
         {
-            get => _leftPath;
+            get => _prevPath;
             set 
-            { 
-                _leftPath = value; 
+            {
+                if (_prevPath == value)
+                {
+                    return;
+                }
+                _prevPath = value;
+                _prevEntries.Clear();
+
+                if (!string.IsNullOrWhiteSpace(value) || Directory.Exists(value))
+                {
+                    List<string> entries = [.. Directory
+                        .EnumerateFileSystemEntries(value, "*", SearchOption.AllDirectories)
+                        .Where(p => Directory.Exists(p) || Path.GetExtension(p).Equals(".docx", StringComparison.OrdinalIgnoreCase))];
+
+                    foreach (string entry in entries)
+                    {
+                        string fileName = Path.GetFileName(entry);
+                        string nameWithoutExt = Path.GetFileNameWithoutExtension(entry);
+                        string nameShort = nameWithoutExt.Length > MinLengthCompare ? nameWithoutExt[..MinLengthCompare] : nameWithoutExt;
+                        bool isDir = Directory.Exists(entry);
+
+                        PrevFileList item = new()
+                        {
+                            FullPath = entry,
+                            RelativePath = Path.GetRelativePath(value!, entry),
+                            Name = fileName,
+                            ShortName = nameShort,
+                            IsDir = isDir,
+                        };
+                        _prevEntries.Add(item);
+                    }
+                }
+
                 OnPropertyChanged(); 
-                RefreshListing(); 
+                RefreshListing();
             }
         }
 
-        private string? _rightPath;
+        private string? _currPath;
         /// <summary>
-        /// Right (new) path shown in the UI.
+        /// Current (new) path shown in the UI.
         /// Setting this triggers a refresh of the listing.
         /// </summary>
-        public string? RightPath
+        public string? CurrPath
         {
-            get => _rightPath;
+            get => _currPath;
             set 
-            { 
-                _rightPath = value; 
+            {
+                if (_currPath == value)
+                {
+                    return;
+                }
+
+                _currPath = value; 
+
                 OnPropertyChanged(); 
                 RefreshListing(); 
             }
@@ -73,21 +122,48 @@ namespace CompareWordDocuments
         {
             get => _subPath;
             set 
-            { 
+            {
+                if (_subPath == value)
+                {
+                    return;
+                }
+
                 _subPath = value; 
+
                 OnPropertyChanged(); 
                 RefreshListing(); 
             }
         }
 
-        public RelayCommand BrowseLeftCommand { get; }
-        public RelayCommand BrowseRightCommand { get; }
+        private int _minLengthCompare = 6;
+        public int MinLengthCompare 
+        { 
+            get => _minLengthCompare; 
+            set
+            {
+                _minLengthCompare = value;
+
+                OnPropertyChanged();
+                RefreshListing();
+            }
+        }
+        #endregion
+
+        public RelayCommand BrowsePrevCommand { get; }
+        public RelayCommand BrowseCurrCommand { get; }
+        public RelayCommand DirUpCommand { get; }
+        public RelayCommand CompareCommand { get; }
 
         public MainViewModel()
         {
-            BrowseLeftCommand = new RelayCommand(_ => BrowseLeft());
-            BrowseRightCommand = new RelayCommand(_ => BrowseRight());
+            BrowsePrevCommand = new RelayCommand(_ => BrowsePrev());
+            BrowseCurrCommand = new RelayCommand(_ => BrowseCurr());
+            DirUpCommand = new RelayCommand(_ => DirUp());
+            CompareCommand = new RelayCommand(_ => CompareDocuments());
             LoadSettings();
+
+            ItemsView = CollectionViewSource.GetDefaultView(Items);
+            ItemsView.Filter = FilterByRelativePath;
         }
 
         protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
@@ -96,31 +172,43 @@ namespace CompareWordDocuments
         // Load folder from settings.
         private void LoadSettings()
         {
-            string path = Properties.Settings.Default.LeftPath;
+            string path = Properties.Settings.Default.PrevPath;
             if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
             {
-                LeftPath = path;
+                PrevPath = path;
             }
             else
             {
-                LeftPath = null;
+                PrevPath = null;
             }
             
-            path = Properties.Settings.Default.RightPath;
+            path = Properties.Settings.Default.CurrPath;
             if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
             {
-                RightPath = path;
+                CurrPath = path;
             }
             else
             {
-                RightPath = null;
+                CurrPath = null;
             }
         }
 
-        // Open folder browser for left side.
-        private void BrowseLeft()
+        // Set filter for Listview
+        private bool FilterByRelativePath(object obj)
         {
-            string? folder = LeftPath;
+            if (obj is not FileItem item)
+                return false;
+
+            if (string.IsNullOrWhiteSpace(SubPath))
+                return true;
+
+            return item.CurrRelativePath == SubPath;
+        }
+
+        // Open folder browser for previous side.
+        private void BrowsePrev()
+        {
+            string? folder = PrevPath;
             if (string.IsNullOrEmpty(folder))
             {
                 folder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -128,31 +216,31 @@ namespace CompareWordDocuments
 
             OpenFolderDialog dlg = new()
             {
-                Title = "Select left directory",
+                Title = "Select previous directory",
                 InitialDirectory = folder
             };
 
             if (dlg.ShowDialog() == true)
             {
-                if (!string.IsNullOrWhiteSpace(RightPath) && RightPath == dlg.FolderName)
+                if (!string.IsNullOrWhiteSpace(CurrPath) && CurrPath == dlg.FolderName)
                 {
                     MessageBox.Show("Die Verzeichnisse dürfen nicht gleich sein!", "Fehler", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 else
                 {
-                    LeftPath = dlg.FolderName;
-                    Properties.Settings.Default.LeftPath = LeftPath;
+                    PrevPath = dlg.FolderName;
+                    Properties.Settings.Default.PrevPath = PrevPath;
                 }
             }
         }
 
-        // Open folder browser for right side.
-        private void BrowseRight()
+        // Open folder browser for current side.
+        private void BrowseCurr()
         {
-            string? folder = RightPath;
+            string? folder = CurrPath;
             if (string.IsNullOrEmpty(folder))
             {
-                folder = LeftPath;
+                folder = PrevPath;
             }
 
             if (string.IsNullOrEmpty(folder))
@@ -162,108 +250,192 @@ namespace CompareWordDocuments
 
             OpenFolderDialog dlg = new()
             {
-                Title = "Select right directory",
+                Title = "Select current directory",
                 InitialDirectory = folder
             };
 
             if (dlg.ShowDialog() == true)
             {
-                if (!string.IsNullOrWhiteSpace(LeftPath) && LeftPath == dlg.FolderName)
+                if (!string.IsNullOrWhiteSpace(PrevPath) && PrevPath == dlg.FolderName)
                 {
                     MessageBox.Show("Die Verzeichnisse dürfen nicht gleich sein!", "Fehler", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 else
                 {
-                    RightPath = dlg.FolderName;
-                    Properties.Settings.Default.RightPath = RightPath;
+                    CurrPath = dlg.FolderName;
+                    Properties.Settings.Default.CurrPath = CurrPath;
+                }
+            }
+        }
+
+        // Navigate up one directory in the current path.
+        private void DirUp()
+        {
+            if (SubPath is "." or null)
+            {
+                return;
+            }
+
+            // remember previous subpath (the directory we will come from)
+            string previousSubPath = SubPath;
+
+            int index = SubPath.LastIndexOf('\\');
+            SubPath = index >= 0 ? SubPath[..index] : ".";
+
+            // After SubPath setter runs, RefreshListing() has repopulated Items.
+            // Select the FileItem that represents the directory we came from (previousSubPath).
+           if (!string.IsNullOrWhiteSpace(previousSubPath) && CurrPath is not null)
+            {
+                // Compose the full path of the directory we came from
+                string previousFullPath = Path.Combine(CurrPath, previousSubPath);
+
+                // Normalize trailing separators for comparison
+                static string normalize(string? p) => (p ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                string normalizedPrevFull = normalize(previousFullPath);
+
+                var found = Items.FirstOrDefault(i => i.CurrIsDirectory &&
+                                                      normalize(i.CurrFullPath) == normalizedPrevFull);
+
+                if (found != null)
+                {
+                    SelectedItem = found;
+                }
+                else
+                {
+                    // Fallback: try matching by display name (last segment)
+                    string lastSegment = previousSubPath.Contains('\\') ? previousSubPath[(previousSubPath.LastIndexOf('\\') + 1)..] : previousSubPath;
+                    var foundByName = Items.FirstOrDefault(i => i.CurrIsDirectory &&
+                                                                string.Equals(i.CurrDisplayName, lastSegment, StringComparison.OrdinalIgnoreCase) &&
+                                                                i.CurrRelativePath == SubPath);
+                    if (foundByName != null)
+                    {
+                        SelectedItem = foundByName;
+                    }
+                }
+            }
+
+            // Request the view to set focus to the ListView (View will subscribe to this event).
+            ListViewFocusRequested?.Invoke();
+        }
+
+        private void CompareDocuments()
+        {
+            // Compare all currently visible (filtered) items.
+            if (ItemsView == null)
+            {
+                MessageBox.Show("Keine Einträge zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Gather visible items that are files and present on both sides.
+            List<FileItem> visibleItems = [.. ItemsView
+                .Cast<FileItem>()
+                .Where(i => !i.CurrIsDirectory
+                            && !string.IsNullOrWhiteSpace(i.PrevFullPath)
+                            && !string.IsNullOrWhiteSpace(i.CurrFullPath))];
+
+            if (visibleItems.Count == 0)
+            {
+                MessageBox.Show("Keine Dokumente zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            foreach (FileItem item in visibleItems)
+            {
+                // Only run compare for items that haven't been classified yet.
+                if (item.Status == CompareStatus.Exact ||item.Status == CompareStatus.Directory)
+                {
+                    continue;
+                }
+
+                // Make the UI selection follow the item being compared.
+                SelectedItem = item;
+
+                try
+                {
+                    CompareWithInterop(item);
+                }
+                catch (Exception ex)
+                {
+                    // Keep behavior consistent with existing single-file compare error reporting.
+                    MessageBox.Show("Word comparison failed:\n" + ex.Message);
                 }
             }
         }
 
         /// <summary>
-        /// Refresh the Items collection using the current LeftPath and RightPath.
+        /// Refresh the Items collection using the current path and previous path.
         /// Only directories and .docx files are included. Directories come first then files, both alphabetically.
         /// </summary>
         private void RefreshListing()
         {
+            Items.Clear();
+
             // If both paths are not set, clear the list.
-            if (string.IsNullOrWhiteSpace(LeftPath) || string.IsNullOrWhiteSpace(RightPath))
+            if (string.IsNullOrWhiteSpace(PrevPath) || string.IsNullOrWhiteSpace(CurrPath))
             {
-                Items.Clear();
                 return;
             }
 
             try
             {
-                string? subPath = SubPath == "." ? "" : SubPath;
+                // read current path and refer folders and files to preview structure
+                string subPath = SubPath is "." or null ? "" : SubPath;
+                string currentBase = Path.Combine(CurrPath, subPath);
 
-                // Enumerate left entries (directories + .docx)
-                var leftEntries = SafeEnumerate(Path.Combine(LeftPath, subPath))
-                    .Where(p => Directory.Exists(p) || string.Equals(Path.GetExtension(p), ".docx", StringComparison.OrdinalIgnoreCase))
-                    .Select(p => new { Path = p, IsDir = Directory.Exists(p) });
+                IEnumerable<string> currentEntries = Directory
+                    .EnumerateFileSystemEntries(currentBase, "*", SearchOption.AllDirectories)
+                    .Where(p => Directory.Exists(p) || Path.GetExtension(p).Equals(".docx", StringComparison.OrdinalIgnoreCase));
 
-                // Enumerate right entries (directories + .docx)
-                var rightEntries = SafeEnumerate(Path.Combine(RightPath, subPath))
-                    .Where(p => Directory.Exists(p) || string.Equals(Path.GetExtension(p), ".docx", StringComparison.OrdinalIgnoreCase))
-                    .Select(p => new { Path = p, IsDir = Directory.Exists(p) });
-
-                // Build lookup dictionaries keyed by name (case-insensitive)
-                var leftDict = leftEntries.ToDictionary(e => Path.GetFileName(e.Path), e => e, StringComparer.OrdinalIgnoreCase);
-                var rightDict = rightEntries.ToDictionary(e => Path.GetFileName(e.Path), e => e, StringComparer.OrdinalIgnoreCase);
-
-                var allNames = leftDict.Keys.Union(rightDict.Keys, StringComparer.OrdinalIgnoreCase)                    
-                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                var temp = new List<FileItem>();
-
-                if (SubPath != ".")
+                foreach (string curr in currentEntries)
                 {
-                    var item = new FileItem
+                    string fileName = Path.GetFileName(curr);
+                    string nameWithoutExt = Path.GetFileNameWithoutExtension(curr);
+                    string nameShort = nameWithoutExt.Length > MinLengthCompare ? nameWithoutExt[..MinLengthCompare] : nameWithoutExt;
+                    bool isDir = Directory.Exists(curr);
+
+                    string relPath = Path.GetRelativePath(CurrPath!, curr);
+                    int index = relPath.LastIndexOf('\\');
+                    relPath = index >= 0 ? relPath[..index] : ".";
+
+                    FileItem item = new()
                     {
-                        LeftDisplayName = "..",
-                        LeftFullPath = Path.GetDirectoryName(Path.Combine(LeftPath, subPath)),
-                        LeftIsDirectory = true,
-
-                        RightDisplayName = "..",
-                        RightFullPath = Path.GetDirectoryName(Path.Combine(RightPath, subPath)),
-                        RightIsDirectory = true
-                    };
-                    temp.Add(item);
-                }
-
-                foreach (var name in allNames)
-                {
-                    leftDict.TryGetValue(name, out var leftValue);
-                    rightDict.TryGetValue(name, out var rightValue);
-
-                    var leftIsDir = leftValue != null && leftValue.IsDir;
-                    var rightIsDir = rightValue != null && rightValue.IsDir;
-
-                    var isDir = leftIsDir || rightIsDir;
-
-                    var item = new FileItem
-                    {
-                        LeftDisplayName = leftValue != null ? name : string.Empty,
-                        LeftFullPath = leftValue?.Path,
-                        LeftIsDirectory = leftIsDir,
-
-                        RightDisplayName = rightValue != null ? name : string.Empty,
-                        RightFullPath = rightValue?.Path,
-                        RightIsDirectory = rightIsDir
+                        CurrDisplayName = fileName,
+                        CurrFullPath = curr,
+                        CurrRelativePath = relPath,
+                        CurrIsDirectory = isDir,
                     };
 
-                    temp.Add(item);
-                }
+                    // -------- EXACT MATCH --------
+                    List<PrevFileList> matches = [.. _prevEntries.Where(e => string.Equals(e.ShortName, nameShort, StringComparison.OrdinalIgnoreCase))];
+                    if (matches.Count == 1)
+                    {
+                        item.PrevFullPath = matches[0].FullPath;
+                        item.PrevDisplayName = matches[0].Name;
+                        if (!isDir)
+                        {
+                            item.Status = BinaryEquals(item.CurrFullPath, item.PrevFullPath!);
+                        }
+                    }
+                    // -------- Filename matches --------
+                    else if (matches.Count > 1)
+                    {
+                        foreach (PrevFileList match in matches)
+                        {
+                            if (string.Equals(Path.GetFileNameWithoutExtension(match.Name), fileName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                item.PrevFullPath = match.FullPath;
+                                item.PrevDisplayName = match.Name;
+                                if (!isDir)
+                                {
+                                    item.Status = BinaryEquals(item.CurrFullPath, item.PrevFullPath!);
+                                }
+                                break;
+                            }
+                        }
+                    }
 
-                // Sort: directories first, then files, both alphabetically
-                var ordered = temp.OrderByDescending(i => (i.LeftIsDirectory || i.RightIsDirectory))
-                                  .ThenBy(i => (i.LeftDisplayName ?? i.RightDisplayName), StringComparer.OrdinalIgnoreCase)
-                                  .ToList();
-
-                Items.Clear();
-                foreach (var item in ordered)
-                {
                     Items.Add(item);
                 }
             }
@@ -292,21 +464,21 @@ namespace CompareWordDocuments
         /// Navigate into the provided directory on both side.
         /// This sets the OffsetPath and refreshes the listing.
         /// </summary>
-        public Task NavigateIntoAsync(string leftPath, string rightPath)
+        public Task NavigateIntoAsync(string rightPath)
         {
-            if (string.IsNullOrWhiteSpace(leftPath) || string.IsNullOrWhiteSpace(rightPath))
+            if (string.IsNullOrWhiteSpace(rightPath))
             {
                 return Task.CompletedTask;
             }
 
-            if (LeftPath is null || RightPath is null)
+            if (PrevPath is null || CurrPath is null)
             {
                 return Task.CompletedTask;
             }
 
-            if (Directory.Exists(leftPath) && Directory.Exists(rightPath))
+            if (Directory.Exists(rightPath))
             {
-                SubPath = Path.GetRelativePath(LeftPath, leftPath);
+                SubPath = Path.GetRelativePath(CurrPath, rightPath);
             }
 
             return Task.CompletedTask;
@@ -315,7 +487,7 @@ namespace CompareWordDocuments
         /// <summary>
         /// Compare two files using Word Interop if available. Falls back to opening both files if Interop fails.
         /// </summary>
-        public static void CompareWithInterop(string leftFile, string rightFile)
+        public static void CompareWithInterop(FileItem item)
         {
             Word.Application? app = null;
             Word.Document? docLeft = null;
@@ -324,39 +496,75 @@ namespace CompareWordDocuments
 
             try
             {
-                // Start Word Application
-                app = new Word.Application
+                if (item.Status == CompareStatus.None
+                    && !string.IsNullOrWhiteSpace(item.PrevFullPath)
+                    && !string.IsNullOrWhiteSpace(item.CurrFullPath))
                 {
-                    Visible = false
-                };
+                    // Start Word Application
+                    app = new Word.Application
+                    {
+                        Visible = false
+                    };
 
-                // Open both documents
-                object readOnly = true;
+                    // Open both documents
+                    object readOnly = true;
 
-                docLeft = app.Documents.Open(leftFile, ReadOnly: readOnly);
-                docRight = app.Documents.Open(rightFile, ReadOnly: readOnly);
+                    docLeft = app.Documents.Open(item.PrevFullPath, ReadOnly: readOnly);
+                    docRight = app.Documents.Open(item.CurrFullPath, ReadOnly: readOnly);
 
-                // Compare documents
-                //docLeft.Compare(
-                //    Name: rightFile,
-                //    AuthorName: "AutoCompare",
-                //    CompareTarget: Word.WdCompareTarget.wdCompareTargetNew
-                //);
-                comparisonDoc = app.CompareDocuments(
-                    OriginalDocument: docLeft, 
-                    RevisedDocument: docRight, 
-                    Destination: Word.WdCompareDestination.wdCompareDestinationNew, 
-                    RevisedAuthor: "My Comparison", 
-                    IgnoreAllComparisonWarnings: true);
+                    comparisonDoc = app.CompareDocuments(
+                        OriginalDocument: docLeft,
+                        RevisedDocument: docRight,
+                        Destination: Word.WdCompareDestination.wdCompareDestinationNew,
+                        RevisedAuthor: "My Comparison",
+                        IgnoreAllComparisonWarnings: true);
 
-                docLeft.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
-                docRight.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
-                app.Visible = true;
+                    docLeft.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
+                    docRight.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
+                    app.Visible = true;
+                }
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Word comparison failed:\n" + ex.Message);
             }
+        }
+
+        public static CompareStatus BinaryEquals(string file1, string file2)
+        {
+            const int bufferSize = 1024 * 1024; // 1 MB buffer
+
+            using FileStream fs1 = new(file1, FileMode.Open, FileAccess.Read);
+            using FileStream fs2 = new(file2, FileMode.Open, FileAccess.Read);
+
+            if (fs1.Length != fs2.Length)
+            {
+                return CompareStatus.None;
+            }
+
+            byte[] buffer1 = new byte[bufferSize];
+            byte[] buffer2 = new byte[bufferSize];
+
+            int read1;
+            while ((read1 = fs1.Read(buffer1, 0, buffer1.Length)) > 0)
+            {
+                int read2 = fs2.Read(buffer2, 0, read1);
+
+                if (read1 != read2)
+                {
+                    return CompareStatus.None;
+                }
+
+                for (int i = 0; i < read1; i++)
+                {
+                    if (buffer1[i] != buffer2[i])
+                    {
+                        return CompareStatus.None;
+                    }
+                }
+            }
+
+            return CompareStatus.Exact;
         }
     }
 }

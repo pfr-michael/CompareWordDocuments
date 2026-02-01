@@ -2,10 +2,10 @@
 <SettingsFile xmlns="http://schemas.microsoft.com/VisualStudio/2004/01/settings" CurrentProfile="(Default)" GeneratedClassNamespace="CompareWordDocuments.Properties" GeneratedClassName="Settings">
   <Profiles />
   <Settings>
-    <Setting Name="LeftPath" Type="System.String" Scope="User">
+    <Setting Name="PrevPath" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
-    <Setting Name="RightPath" Type="System.String" Scope="User">
+    <Setting Name="CurrPath" Type="System.String" Scope="User">
       <Value Profile="(Default)" />
     </Setting>
     <Setting Name="WindowTop" Type="System.Double" Scope="User">
@@ -22,6 +22,9 @@
     </Setting>
     <Setting Name="WindowState" Type="System.String" Scope="User">
       <Value Profile="(Default)">Normal</Value>
+    </Setting>
+    <Setting Name="MinLengthCompare" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">6</Value>
     </Setting>
   </Settings>
 </SettingsFile>

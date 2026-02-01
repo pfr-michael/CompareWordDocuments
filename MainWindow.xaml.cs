@@ -1,14 +1,6 @@
 ﻿using CompareWordDocuments.Helpers;
-using System.Text;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
 
 namespace CompareWordDocuments
 {
@@ -28,10 +20,19 @@ namespace CompareWordDocuments
 
             _vm = new MainViewModel();
             DataContext = _vm;
+
+            // Subscribe to ViewModel focus request
+            _vm.ListViewFocusRequested += OnListViewFocusRequested;
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            // Unsubscribe to avoid leaks
+            if (_vm != null)
+            {
+                _vm.ListViewFocusRequested -= OnListViewFocusRequested;
+            }
+
             // Save settings on close
             SettingsHelper.SaveWindowSettings(this);
 
@@ -43,26 +44,25 @@ namespace CompareWordDocuments
         {
             try
             {
-                if (_vm.SelectedItem == null)
+                Models.FileItem? item = _vm.SelectedItem;
+                if (item == null)
+                {
                     return;
-
+                }
 
                 // If both left and right are directories -> navigate
-                if (_vm.SelectedItem.LeftIsDirectory && _vm.SelectedItem.RightIsDirectory                
-                    && !string.IsNullOrWhiteSpace(_vm.SelectedItem.LeftFullPath)
-                    && !string.IsNullOrWhiteSpace(_vm.SelectedItem.RightFullPath))
+                if (item.CurrIsDirectory                
+                    && !string.IsNullOrWhiteSpace(item.CurrFullPath))
                 {
                     // navigate into left directory (we choose left as base) — ViewModel implements navigation
-                    await _vm.NavigateIntoAsync(_vm.SelectedItem.LeftFullPath, _vm.SelectedItem.RightFullPath);
+                    await _vm.NavigateIntoAsync(item.CurrFullPath);
                     return;
                 }
 
                 // If both are files -> compare
-                if (!_vm.SelectedItem.LeftIsDirectory && !_vm.SelectedItem.RightIsDirectory
-                    && !string.IsNullOrWhiteSpace(_vm.SelectedItem.LeftFullPath)
-                    && !string.IsNullOrWhiteSpace(_vm.SelectedItem.RightFullPath))
+                if (!item.CurrIsDirectory)
                 {
-                    MainViewModel.CompareWithInterop(_vm.SelectedItem.LeftFullPath, _vm.SelectedItem.RightFullPath);
+                    MainViewModel.CompareWithInterop(item);
                     return;
                 }
             }
@@ -71,5 +71,66 @@ namespace CompareWordDocuments
                 throw;
             }
         }
+
+        // Handle Enter and Backspace on the ListView.
+        // Enter: same action as double-click (navigate into dir or compare files)
+        // Backspace: execute DirUpCommand
+        private async void ListView_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            try
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+
+                    Models.FileItem? item = _vm.SelectedItem;
+                    if (item == null)
+                    {
+                        return;
+                    }
+
+                    if (item.CurrIsDirectory
+                        && !string.IsNullOrWhiteSpace(item.CurrFullPath))
+                    {
+                        await _vm.NavigateIntoAsync(item.CurrFullPath);
+                        return;
+                    }
+
+                    if (!item.CurrIsDirectory)
+                    {
+                        MainViewModel.CompareWithInterop(item);
+                        return;
+                    }
+                }
+                else if (e.Key == Key.Back)
+                {
+                    e.Handled = true;
+                    if (_vm?.DirUpCommand?.CanExecute(null) == true)
+                    {
+                        _vm.DirUpCommand.Execute(null);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                throw;
+            }
+        }
+
+        // Called when ViewModel requests the ListView to receive focus.
+        private void OnListViewFocusRequested()
+        {
+            Dispatcher.Invoke(() =>
+            {
+                ListViewMain.Focus();
+                Keyboard.Focus(ListViewMain);
+
+                if (ListViewMain.SelectedItem != null)
+                {
+                    ListViewMain.ScrollIntoView(ListViewMain.SelectedItem);
+                }
+            });
+        }
+
     }
 }

@@ -26,24 +26,24 @@ namespace CompareWordDocuments.Properties {
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string LeftPath {
+        public string PrevPath {
             get {
-                return ((string)(this["LeftPath"]));
+                return ((string)(this["PrevPath"]));
             }
             set {
-                this["LeftPath"] = value;
+                this["PrevPath"] = value;
             }
         }
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string RightPath {
+        public string CurrPath {
             get {
-                return ((string)(this["RightPath"]));
+                return ((string)(this["CurrPath"]));
             }
             set {
-                this["RightPath"] = value;
+                this["CurrPath"] = value;
             }
         }
         
@@ -104,6 +104,18 @@ namespace CompareWordDocuments.Properties {
             }
             set {
                 this["WindowState"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("6")]
+        public int MinLengthCompare {
+            get {
+                return ((int)(this["MinLengthCompare"]));
+            }
+            set {
+                this["MinLengthCompare"] = value;
             }
         }
     }

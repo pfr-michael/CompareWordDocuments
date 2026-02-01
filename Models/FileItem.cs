@@ -14,31 +14,33 @@ namespace CompareWordDocuments.Models
         public event PropertyChangedEventHandler? PropertyChanged;
 
 
-        private string? _leftDisplayName;
-        public string? LeftDisplayName 
+        private string? _prevDisplayName;
+        public string? PrevDisplayName 
         { 
-            get => _leftDisplayName; 
+            get => _prevDisplayName; 
             set 
             { 
-                _leftDisplayName = value; 
+                _prevDisplayName = value; 
                 OnPropertyChanged(); 
             } 
         }
-        public string? LeftFullPath { get; set; }
-        public bool LeftIsDirectory { get; set; }
+        public string? PrevFullPath { get; set; }
 
-        private string? _rightDisplayName;
-        public string? RightDisplayName 
+        public CompareStatus Status { get; set; } = CompareStatus.None;
+
+        private string? _currDisplayName;
+        public string? CurrDisplayName 
         { 
-            get => _rightDisplayName; 
+            get => _currDisplayName; 
             set 
             { 
-                _rightDisplayName = value; 
+                _currDisplayName = value; 
                 OnPropertyChanged(); 
             } 
         }
-        public string? RightFullPath { get; set; }
-        public bool RightIsDirectory { get; set; }
+        public string? CurrFullPath { get; set; }
+        public string? CurrRelativePath { get; set; }
+        public bool CurrIsDirectory { get; set; }
 
         protected void OnPropertyChanged([CallerMemberName] string? name = null)
         {
