@@ -147,19 +147,41 @@ namespace CompareWordDocuments
                 RefreshListing();
             }
         }
+
+        private bool _isBusy;
+        public bool IsBusy
+        {
+            get => _isBusy;
+            set
+            { 
+                _isBusy = value; 
+                OnPropertyChanged(); 
+            }
+        }
+
+        private int _progress;
+        public int Progress
+        {
+            get => _progress;
+            set
+            { 
+                _progress = value; 
+                OnPropertyChanged(); 
+            }
+        }
         #endregion
 
         public RelayCommand BrowsePrevCommand { get; }
         public RelayCommand BrowseCurrCommand { get; }
         public RelayCommand DirUpCommand { get; }
-        public RelayCommand CompareCommand { get; }
+        public AsyncRelayCommand CompareCommand { get; }
 
         public MainViewModel()
         {
             BrowsePrevCommand = new RelayCommand(_ => BrowsePrev());
             BrowseCurrCommand = new RelayCommand(_ => BrowseCurr());
             DirUpCommand = new RelayCommand(_ => DirUp());
-            CompareCommand = new RelayCommand(_ => CompareDocuments());
+            CompareCommand = new AsyncRelayCommand(RunComparisonAsync);
             LoadSettings();
 
             ItemsView = CollectionViewSource.GetDefaultView(Items);
@@ -319,48 +341,66 @@ namespace CompareWordDocuments
             ListViewFocusRequested?.Invoke();
         }
 
-        private void CompareDocuments()
+        private async Task RunComparisonAsync()
         {
-            // Compare all currently visible (filtered) items.
-            if (ItemsView == null)
-            {
-                MessageBox.Show("Keine Einträge zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            IsBusy = true;
+            Progress = 0;
 
-            // Gather visible items that are files and present on both sides.
-            List<FileItem> visibleItems = [.. ItemsView
+            var progress = new Progress<int>(value => Progress = value);
+
+            try
+            {
+                // Compare all currently visible (filtered) items.
+                if (ItemsView == null)
+                {
+                    MessageBox.Show("Keine Einträge zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                // Gather visible items that are files and present on both sides.
+                List<FileItem> visibleItems = [.. ItemsView
                 .Cast<FileItem>()
                 .Where(i => !i.CurrIsDirectory
                             && !string.IsNullOrWhiteSpace(i.PrevFullPath)
                             && !string.IsNullOrWhiteSpace(i.CurrFullPath))];
 
-            if (visibleItems.Count == 0)
-            {
-                MessageBox.Show("Keine Dokumente zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                if (visibleItems.Count == 0)
+                {
+                    MessageBox.Show("Keine Dokumente zum Vergleichen vorhanden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                await Task.Run(() => CompareDocuments(visibleItems, progress));
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Word comparison failed:\n" + ex.Message);
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        private void CompareDocuments(List<FileItem> visibleItems, IProgress<int> progress)
+        {
+            int total = visibleItems.Count;
+            int count = 0;
 
             foreach (FileItem item in visibleItems)
             {
                 // Only run compare for items that haven't been classified yet.
-                if (item.Status == CompareStatus.Exact ||item.Status == CompareStatus.Directory)
+                if (item.Status == CompareStatus.Exact || item.Status == CompareStatus.Directory)
                 {
                     continue;
                 }
 
                 // Make the UI selection follow the item being compared.
                 SelectedItem = item;
+                CompareWithInterop(item);
 
-                try
-                {
-                    CompareWithInterop(item);
-                }
-                catch (Exception ex)
-                {
-                    // Keep behavior consistent with existing single-file compare error reporting.
-                    MessageBox.Show("Word comparison failed:\n" + ex.Message);
-                }
+                count++;
+                progress.Report(count * 100 / total);
             }
         }
 
