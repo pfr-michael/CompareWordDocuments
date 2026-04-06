@@ -284,7 +284,7 @@ namespace CompareWordDocuments
 
             // After SubPath setter runs, RefreshListing() has repopulated Items.
             // Select the FileItem that represents the directory we came from (previousSubPath).
-           if (!string.IsNullOrWhiteSpace(previousSubPath) && CurrPath is not null)
+            if (!string.IsNullOrWhiteSpace(previousSubPath) && CurrPath is not null)
             {
                 // Compose the full path of the directory we came from
                 string previousFullPath = Path.Combine(CurrPath, previousSubPath);
@@ -496,7 +496,7 @@ namespace CompareWordDocuments
 
             try
             {
-                if (item.Status == CompareStatus.None
+                if (item.Status == CompareStatus.Unknown
                     && !string.IsNullOrWhiteSpace(item.PrevFullPath)
                     && !string.IsNullOrWhiteSpace(item.CurrFullPath))
                 {
@@ -516,12 +516,26 @@ namespace CompareWordDocuments
                         OriginalDocument: docLeft,
                         RevisedDocument: docRight,
                         Destination: Word.WdCompareDestination.wdCompareDestinationNew,
-                        RevisedAuthor: "My Comparison",
+                        RevisedAuthor: "Check",
+                        CompareFormatting: false,
+                        CompareCaseChanges: false,
+                        CompareWhitespace: false,
                         IgnoreAllComparisonWarnings: true);
 
                     docLeft.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
                     docRight.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
-                    app.Visible = true;
+
+                    int diffCount = comparisonDoc.Revisions.Count;
+                    if (diffCount == 0)
+                    {
+                        item.Status = CompareStatus.Equal;
+                        comparisonDoc.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
+                    }
+                    else
+                    {
+                        item.Status = CompareStatus.Different;
+                        app.Visible = true;
+                    }
                 }
             }
             catch (Exception ex)
@@ -534,12 +548,12 @@ namespace CompareWordDocuments
         {
             const int bufferSize = 1024 * 1024; // 1 MB buffer
 
-            using FileStream fs1 = new(file1, FileMode.Open, FileAccess.Read);
-            using FileStream fs2 = new(file2, FileMode.Open, FileAccess.Read);
+            using FileStream? fs1 = OpenFile(file1);
+            using FileStream? fs2 = OpenFile(file2);
 
-            if (fs1.Length != fs2.Length)
+            if (fs1 is null || fs2 is null || fs1.Length != fs2.Length)
             {
-                return CompareStatus.None;
+                return CompareStatus.Unknown;
             }
 
             byte[] buffer1 = new byte[bufferSize];
@@ -552,19 +566,47 @@ namespace CompareWordDocuments
 
                 if (read1 != read2)
                 {
-                    return CompareStatus.None;
+                    return CompareStatus.Unknown;
                 }
 
                 for (int i = 0; i < read1; i++)
                 {
                     if (buffer1[i] != buffer2[i])
                     {
-                        return CompareStatus.None;
+                        return CompareStatus.Unknown;
                     }
                 }
             }
 
             return CompareStatus.Exact;
+        }
+
+        public static FileStream? OpenFile(string file)
+        {
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(file, FileMode.Open, FileAccess.Read);
+                }
+                catch (IOException)
+                {
+                    MessageBoxResult result = MessageBox.Show(
+                        $"Datei {file} wird noch genutzt. Bitte schließe diese Datei und klicke OK.", 
+                        "Datei in Benutzung", 
+                        MessageBoxButton.OKCancel, 
+                        MessageBoxImage.Warning);
+                    if (result == MessageBoxResult.Cancel)
+                    {
+                        return null;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Failed to open file:\n" + ex.Message);
+                    return null;
+                }
+            }
         }
     }
 }

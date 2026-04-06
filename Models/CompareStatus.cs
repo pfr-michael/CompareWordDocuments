@@ -3,6 +3,7 @@
     public enum CompareStatus
     {
         None,
+        Unknown,
         Exact,
         Equal,
         Different,

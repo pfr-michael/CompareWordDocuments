@@ -14,7 +14,8 @@ namespace CompareWordDocuments.Converters
             if (value is not CompareStatus status) return Brushes.Gray;
             return status switch
             {
-                CompareStatus.None => Brushes.Gray,
+                CompareStatus.None => Brushes.White,
+                CompareStatus.Unknown => Brushes.Gray,
                 CompareStatus.Exact => Brushes.Green,
                 CompareStatus.Equal => Brushes.DodgerBlue,
                 CompareStatus.Different => Brushes.Red,

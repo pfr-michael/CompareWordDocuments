@@ -13,12 +13,12 @@ namespace CompareWordDocuments.Converters
             if (value is not CompareStatus status) return "?";
             return status switch
             {
-                CompareStatus.None => "?",
+                CompareStatus.Unknown => "?",
                 CompareStatus.Exact => "=",
                 CompareStatus.Equal => "=",
                 CompareStatus.Different => "≠",
                 CompareStatus.Directory => "",
-                _ => "?"
+                _ => ""
             };
         }
 

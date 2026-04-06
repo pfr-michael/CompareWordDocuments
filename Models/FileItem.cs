@@ -26,7 +26,16 @@ namespace CompareWordDocuments.Models
         }
         public string? PrevFullPath { get; set; }
 
-        public CompareStatus Status { get; set; } = CompareStatus.None;
+        private CompareStatus _status = CompareStatus.None;
+        public CompareStatus Status 
+        { 
+            get => _status; 
+            set
+            {
+                _status = value;
+                OnPropertyChanged();
+            }
+        }
 
         private string? _currDisplayName;
         public string? CurrDisplayName 
